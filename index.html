@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Today's question</title>
+<script src="config.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;800;900&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff8ef,#0b2530);--field:light-dark(#0f3d4c,#071a22);--ink:light-dark(#10232b,#f4efe6);--soft:light-dark(#4b5d64,#a9bcc2);--card:light-dark(#fff,#123441);--line:light-dark(#eadfce,#1f4a59);--coral:#ff6b4a;--sun:#ffd166}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:19px/1.5 Nunito,system-ui,sans-serif;text-align:center;padding:28px 20px 40px}
+button{font:inherit;cursor:pointer;border:0;min-height:56px}
+button:focus-visible{outline:3px solid var(--sun);outline-offset:3px}
+.card{max-width:440px;margin:0 auto}
+.hi{font-size:24px;font-weight:900;margin:0}
+.date{color:var(--soft);font-weight:800}
+.q{font-size:clamp(28px,8vw,38px);line-height:1.15;font-weight:900;margin:14px 0 30px}
+.rec{width:170px;height:170px;border-radius:50%;background:var(--coral);color:#fff;font-size:24px;font-weight:900}
+.rec.on{background:#e2452a;animation:p 1.4s infinite}
+@keyframes p{0%{box-shadow:0 0 0 0 #ff6b4a88}100%{box-shadow:0 0 0 30px #ff6b4a00}}
+.timer{font-size:34px;font-weight:900;margin:18px 0 4px;font-variant-numeric:tabular-nums}
+.hint{color:var(--soft);margin:6px 0}
+.stack{display:grid;gap:12px;margin-top:20px}
+.big{padding:16px;border-radius:18px;font-size:22px;font-weight:900}
+.send{background:var(--field);color:#fff}
+.alt{background:transparent;border:2px solid var(--line);color:var(--ink)}
+audio{width:100%;margin-top:14px}
+.err{background:#ffe2db;color:#7a1d0b;border-radius:14px;padding:12px;margin-top:16px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</head>
+<body>
+<div class="card">
+  <p class="hi" id="hi">Hello!</p>
+  <div class="date" id="date"></div>
+  <div class="q" id="q">Loading today's question…</div>
+  <div id="stage"></div>
+  <div id="err"></div>
+</div>
+<script>
+{
+const $ = id => document.getElementById(id);
+const token = new URLSearchParams(location.search).get("p") || "";
+const API = window.DQ_API;
+const MAX_SECS = 8 * 60;
+let name = "", state = "idle", rec = null, chunks = [], blob = null, secs = 0, t0 = 0, tick = null, stream = null;
+const mmss = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+const err = m => { $("err").innerHTML = m ? '<div class="err"></div>' : ""; if (m) $("err").firstChild.textContent = m; };
+
+function render() {
+  const s = $("stage");
+  if (state === "idle") s.innerHTML = '<button class="rec" id="go">Tap to<br>talk</button><p class="hint" style="margin-top:18px">Take your time. There\'s no wrong answer.</p>';
+  if (state === "rec") s.innerHTML = '<button class="rec on" id="stop">Tap when<br>done</button><div class="timer" id="timer">0:00</div><p class="hint">Recording…</p>';
+  if (state === "review") s.innerHTML = '<div class="timer">' + mmss(secs) + '</div><audio controls id="pb"></audio><div class="stack"><button class="big send" id="send">Send to family</button><button class="big alt" id="redo">Start over</button></div>';
+  if (state === "sending") s.innerHTML = '<p class="hint" style="font-size:24px;font-weight:900">Sending…</p>';
+  if (state === "sent") s.innerHTML = '<div class="timer">Sent ❤</div><p class="hint">The family will love this. See you tomorrow' + (name ? ", " + name.replace(/[<>&"]/g, "") : "") + '.</p><div class="stack"><button class="big alt" id="again">Record another</button></div>';
+  if (state === "review") $("pb").src = URL.createObjectURL(blob);
+}
+
+async function start() {
+  err("");
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (e) {
+    return err("Please allow the microphone. If you said no before, open Settings > Safari > Microphone and choose Allow.");
+  }
+  const type = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || "";
+  rec = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 64000 } : { audioBitsPerSecond: 64000 });
+  chunks = [];
+  rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+  rec.onstop = () => {
+    stream.getTracks().forEach(t => t.stop());
+    blob = new Blob(chunks, { type: (rec.mimeType || "audio/mp4").split(";")[0] });
+    state = "review"; render();
+  };
+  rec.start(1000);
+  t0 = Date.now(); secs = 0; state = "rec"; render();
+  tick = setInterval(() => {
+    secs = (Date.now() - t0) / 1000;
+    const el = $("timer"); if (el) el.textContent = mmss(secs);
+    if (secs >= MAX_SECS) stop();
+  }, 250);
+}
+
+function stop() { clearInterval(tick); if (rec && rec.state !== "inactive") rec.stop(); }
+
+const toBase64 = b => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = no; r.readAsDataURL(b); });
+
+async function upload() {
+  state = "sending"; render(); err("");
+  try {
+    const audio = await toBase64(blob);
+    // text/plain keeps this a "simple" request, which Apps Script accepts from another site.
+    const r = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token, mime: blob.type, secs: Math.round(secs), audio }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.error) throw new Error(d.error || "Could not send");
+    state = "sent"; render();
+  } catch (e) {
+    state = "review"; render(); err(e.message + ". Please try Send again.");
+  }
+}
+
+$("stage").addEventListener("click", e => {
+  const id = e.target.closest("button")?.id;
+  if (id === "go") start();
+  if (id === "stop") stop();
+  if (id === "send") upload();
+  if (id === "redo" || id === "again") { blob = null; state = "idle"; render(); }
+});
+
+fetch(`${API}?action=today&token=${encodeURIComponent(token)}`).then(r => r.json()).then(d => {
+  if (d.error) { $("q").textContent = "This link isn't working. Please ask for a new one."; return; }
+  name = d.name;
+  $("hi").textContent = "Good morning, " + d.name + "!";
+  $("date").textContent = new Date(d.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+  $("q").textContent = d.question;
+  if (d.answered) { state = "sent"; }
+  render();
+}).catch(() => { $("q").textContent = "Couldn't load today's question. Check your connection and try again."; });
+}
+</script>
+</body>
+</html>
