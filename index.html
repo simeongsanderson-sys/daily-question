@@ -72,11 +72,11 @@ function render() {
     '<label for="words">Your words. Tap to fix anything.</label>' +
     '<textarea id="words" placeholder="Your words will show here. You can also type, or tap the microphone on your keyboard to dictate."></textarea>' +
     '<p class="note" id="wnote"></p>' +
-    '<div class="stack"><button class="big send" id="send">Send to family</button><button class="big alt" id="redo">Start over</button></div>';
+    '<div class="stack"><button class="big send" id="send">Send to archive</button><button class="big alt" id="redo">Start over</button></div>';
   if (state === "type") s.innerHTML =
     '<label for="words">Your answer</label>' +
     '<textarea id="words" placeholder="Type here, or tap the microphone on your keyboard to dictate."></textarea>' +
-    '<div class="stack"><button class="big send" id="send">Send to family</button><button class="big alt" id="talk">Record my voice instead</button></div>';
+    '<div class="stack"><button class="big send" id="send">Send to archive</button><button class="big alt" id="talk">Record my voice instead</button></div>';
   if (state === "sending") s.innerHTML = '<p class="hint" style="font-size:24px;font-weight:900">Sending…</p>';
   if (state === "sent") s.innerHTML =
     '<div class="timer">Sent ❤</div><p class="hint">The family will love this. See you tomorrow' + (name ? ", " + name.replace(/[<>&"]/g, "") : "") + '.</p>' +
