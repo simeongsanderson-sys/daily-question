@@ -12,8 +12,8 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:19px/1.5 Nunito,system-ui,sans-serif;text-align:center;padding:28px 20px 40px}
 button{font:inherit;cursor:pointer;border:0;min-height:56px}
-button:focus-visible{outline:3px solid var(--sun);outline-offset:3px}
-.card{max-width:440px;margin:0 auto}
+button:focus-visible,textarea:focus-visible{outline:3px solid var(--sun);outline-offset:3px}
+.card{max-width:460px;margin:0 auto}
 .hi{font-size:24px;font-weight:900;margin:0}
 .date{color:var(--soft);font-weight:800}
 .q{font-size:clamp(28px,8vw,38px);line-height:1.15;font-weight:900;margin:14px 0 30px}
@@ -26,7 +26,13 @@ button:focus-visible{outline:3px solid var(--sun);outline-offset:3px}
 .big{padding:16px;border-radius:18px;font-size:22px;font-weight:900}
 .send{background:var(--field);color:#fff}
 .alt{background:transparent;border:2px solid var(--line);color:var(--ink)}
+.link{background:none;color:var(--ink);text-decoration:underline;font-weight:800;font-size:19px;min-height:48px;margin-top:10px}
 audio{width:100%;margin-top:14px}
+.live{margin-top:18px;text-align:left;background:var(--card);border:2px dashed var(--line);border-radius:16px;padding:14px 16px;min-height:90px;font-size:20px;white-space:pre-wrap}
+.live .soon{color:var(--soft)}
+label{display:block;text-align:left;font-weight:900;margin:18px 0 6px}
+textarea{width:100%;min-height:170px;font:20px/1.45 Nunito,system-ui,sans-serif;color:var(--ink);background:var(--card);border:2px solid var(--line);border-radius:16px;padding:14px 16px;resize:vertical}
+.note{text-align:left;color:var(--soft);font-size:16px;margin:6px 2px 0}
 .err{background:#ffe2db;color:#7a1d0b;border-radius:14px;padding:12px;margin-top:16px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
@@ -45,18 +51,85 @@ const $ = id => document.getElementById(id);
 const token = new URLSearchParams(location.search).get("p") || "";
 const API = window.DQ_API;
 const MAX_SECS = 8 * 60;
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let name = "", state = "idle", rec = null, chunks = [], blob = null, secs = 0, t0 = 0, tick = null, stream = null;
+let recog = null, heard = "", interim = "", liveOK = !!SR, words = "";
 const mmss = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
 const err = m => { $("err").innerHTML = m ? '<div class="err"></div>' : ""; if (m) $("err").firstChild.textContent = m; };
 
 function render() {
   const s = $("stage");
-  if (state === "idle") s.innerHTML = '<button class="rec" id="go">Tap to<br>talk</button><p class="hint" style="margin-top:18px">Take your time. There\'s no wrong answer.</p>';
-  if (state === "rec") s.innerHTML = '<button class="rec on" id="stop">Tap when<br>done</button><div class="timer" id="timer">0:00</div><p class="hint">Recording…</p>';
-  if (state === "review") s.innerHTML = '<div class="timer">' + mmss(secs) + '</div><audio controls id="pb"></audio><div class="stack"><button class="big send" id="send">Send to family</button><button class="big alt" id="redo">Start over</button></div>';
+  if (state === "idle") s.innerHTML =
+    '<button class="rec" id="go">Tap to<br>talk</button>' +
+    '<p class="hint" style="margin-top:18px">Take your time. There\'s no wrong answer.</p>' +
+    '<button class="link" id="type">Or type your answer instead</button>';
+  if (state === "rec") s.innerHTML =
+    '<button class="rec on" id="stop">Tap when<br>done</button>' +
+    '<div class="timer" id="timer">0:00</div><p class="hint">Recording…</p>' +
+    '<div class="live" id="live" aria-live="polite"></div>';
+  if (state === "review") s.innerHTML =
+    '<div class="timer">' + mmss(secs) + '</div><audio controls id="pb"></audio>' +
+    '<label for="words">Your words. Tap to fix anything.</label>' +
+    '<textarea id="words" placeholder="Your words will show here. You can also type, or tap the microphone on your keyboard to dictate."></textarea>' +
+    '<p class="note" id="wnote"></p>' +
+    '<div class="stack"><button class="big send" id="send">Send to family</button><button class="big alt" id="redo">Start over</button></div>';
+  if (state === "type") s.innerHTML =
+    '<label for="words">Your answer</label>' +
+    '<textarea id="words" placeholder="Type here, or tap the microphone on your keyboard to dictate."></textarea>' +
+    '<div class="stack"><button class="big send" id="send">Send to family</button><button class="big alt" id="talk">Record my voice instead</button></div>';
   if (state === "sending") s.innerHTML = '<p class="hint" style="font-size:24px;font-weight:900">Sending…</p>';
-  if (state === "sent") s.innerHTML = '<div class="timer">Sent ❤</div><p class="hint">The family will love this. See you tomorrow' + (name ? ", " + name.replace(/[<>&"]/g, "") : "") + '.</p><div class="stack"><button class="big alt" id="again">Record another</button></div>';
-  if (state === "review") $("pb").src = URL.createObjectURL(blob);
+  if (state === "sent") s.innerHTML =
+    '<div class="timer">Sent ❤</div><p class="hint">The family will love this. See you tomorrow' + (name ? ", " + name.replace(/[<>&"]/g, "") : "") + '.</p>' +
+    '<div class="stack"><button class="big alt" id="again">Add another answer</button></div>';
+  if (state === "review") {
+    $("pb").src = URL.createObjectURL(blob);
+    $("words").value = words;
+    if (!words) $("wnote").textContent = liveOK ? "No words were caught this time. Your recording is still saved when you send." : "Live words aren't available on this phone. Your recording is still saved when you send.";
+  }
+  if (state === "type") { $("words").value = words; $("words").focus(); }
+  if (state === "rec") showLive();
+}
+
+function showLive() {
+  const el = $("live"); if (!el) return;
+  const text = (heard + (interim ? " " + interim : "")).trim();
+  if (text) el.textContent = text;
+  else el.innerHTML = '<span class="soon">' + (liveOK ? "Your words will appear here as you talk…" : "Live words aren't available on this phone, but your voice is recording.") + '</span>';
+}
+
+function startLive() {
+  heard = ""; interim = "";
+  if (!SR) { liveOK = false; return; }
+  try {
+    recog = new SR();
+    recog.lang = navigator.language || "en-US";
+    recog.continuous = true;
+    recog.interimResults = true;
+    recog.onresult = e => {
+      interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const t = e.results[i][0].transcript.trim();
+        if (e.results[i].isFinal) heard = (heard ? heard + " " : "") + t;
+        else interim += (interim ? " " : "") + t;
+      }
+      showLive();
+    };
+    recog.onerror = e => { if (["not-allowed", "service-not-allowed", "audio-capture"].includes(e.error)) { liveOK = false; showLive(); } };
+    recog.onend = () => { if (state === "rec" && liveOK) { try { recog.start(); } catch (_) {} } };
+    recog.start();
+  } catch (_) { liveOK = false; }
+}
+
+function stopLive() {
+  return new Promise(done => {
+    if (!recog) return done();
+    const r = recog; recog = null;
+    let finished = false;
+    const finish = () => { if (!finished) { finished = true; done(); } };
+    r.onend = finish;
+    try { r.stop(); } catch (_) { finish(); }
+    setTimeout(finish, 1200);
+  });
 }
 
 async function start() {
@@ -70,13 +143,16 @@ async function start() {
   rec = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 64000 } : { audioBitsPerSecond: 64000 });
   chunks = [];
   rec.ondataavailable = e => e.data.size && chunks.push(e.data);
-  rec.onstop = () => {
+  rec.onstop = async () => {
     stream.getTracks().forEach(t => t.stop());
     blob = new Blob(chunks, { type: (rec.mimeType || "audio/mp4").split(";")[0] });
+    await stopLive();
+    words = (heard + (interim ? " " + interim : "")).trim();
     state = "review"; render();
   };
   rec.start(1000);
   t0 = Date.now(); secs = 0; state = "rec"; render();
+  startLive();
   tick = setInterval(() => {
     secs = (Date.now() - t0) / 1000;
     const el = $("timer"); if (el) el.textContent = mmss(secs);
@@ -89,25 +165,31 @@ function stop() { clearInterval(tick); if (rec && rec.state !== "inactive") rec.
 const toBase64 = b => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = no; r.readAsDataURL(b); });
 
 async function upload() {
+  const text = ($("words") ? $("words").value : "").trim();
+  if (!blob && !text) return err("Please type or record an answer first.");
+  const keep = state;
+  words = text;
   state = "sending"; render(); err("");
   try {
-    const audio = await toBase64(blob);
+    const payload = { token, text };
+    if (blob) { payload.audio = await toBase64(blob); payload.mime = blob.type; payload.secs = Math.round(secs); }
     // text/plain keeps this a "simple" request, which Apps Script accepts from another site.
-    const r = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token, mime: blob.type, secs: Math.round(secs), audio }) });
+    const r = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok || d.error) throw new Error(d.error || "Could not send");
-    state = "sent"; render();
+    blob = null; words = ""; state = "sent"; render();
   } catch (e) {
-    state = "review"; render(); err(e.message + ". Please try Send again.");
+    state = keep; render(); err(e.message + ". Please try Send again.");
   }
 }
 
 $("stage").addEventListener("click", e => {
   const id = e.target.closest("button")?.id;
-  if (id === "go") start();
+  if (id === "go" || id === "talk") { words = ""; start(); }
   if (id === "stop") stop();
   if (id === "send") upload();
-  if (id === "redo" || id === "again") { blob = null; state = "idle"; render(); }
+  if (id === "type") { words = ""; blob = null; state = "type"; render(); }
+  if (id === "redo" || id === "again") { blob = null; words = ""; state = "idle"; render(); }
 });
 
 fetch(`${API}?action=today&token=${encodeURIComponent(token)}`).then(r => r.json()).then(d => {
