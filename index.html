@@ -35,6 +35,20 @@ audio{width:100%;margin-top:14px}
 label{display:block;text-align:left;font-weight:900;margin:18px 0 6px}
 textarea{width:100%;min-height:170px;font:20px/1.45 Nunito,system-ui,sans-serif;color:var(--ink);background:var(--card);border:2px solid var(--line);border-radius:16px;padding:14px 16px;resize:vertical}
 .note{text-align:left;color:var(--soft);font-size:16px;margin:6px 2px 0}
+.pick{display:grid;gap:12px;margin-top:6px}
+.who{background:var(--card);border:2px solid var(--line);border-radius:18px;padding:14px 16px;text-align:left;color:var(--ink)}
+.who b{display:block;font-size:24px;font-weight:900}
+.who span{color:var(--soft);font-size:18px}
+.who.done{opacity:.6}
+.taps{display:grid;gap:12px;margin:6px 0 8px}
+.taps.yn{grid-template-columns:1fr 1fr}
+.taps.sc{grid-template-columns:repeat(5,1fr)}
+.tap{background:var(--card);border:2px solid var(--line);color:var(--ink);border-radius:16px;font-size:26px;font-weight:900;min-height:64px}
+.tap.on{background:var(--coral);border-color:var(--coral);color:#fff}
+.scale-ends{display:flex;justify-content:space-between;color:var(--soft);font-size:16px;font-weight:800}
+.from{color:light-dark(#b13a1c,#ff8a6e);font-weight:900;margin-top:10px}
+.ask{margin-top:34px;padding-top:22px;border-top:2px dashed var(--line)}
+.ask textarea{min-height:110px}
 .err{background:#ffe2db;color:#7a1d0b;border-radius:14px;padding:12px;margin-top:16px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
@@ -43,23 +57,43 @@ textarea{width:100%;min-height:170px;font:20px/1.45 Nunito,system-ui,sans-serif;
 <div class="card">
   <p class="hi" id="hi">Hello!</p>
   <div class="date" id="date"></div>
+  <div class="from" id="from"></div>
   <div class="q" id="q">Loading today's question…</div>
   <div id="stage"></div>
   <div id="err"></div>
+  <div id="askbox"></div>
 </div>
 <script>
 {
 const $ = id => document.getElementById(id);
-const token = new URLSearchParams(location.search).get("p") || "";
+let token = new URLSearchParams(location.search).get("p") || "";
 const API = window.DQ_API;
 const MAX_SECS = 8 * 60;
 let name = "", state = "idle", rec = null, chunks = [], blob = null, secs = 0, t0 = 0, tick = null, stream = null;
 let words = "", note = "";
+let group = null, style = "", partner = "", pick = "";
 const mmss = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
 const err = m => { $("err").innerHTML = m ? '<div class="err"></div>' : ""; if (m) $("err").firstChild.textContent = m; };
 
 function render() {
   const s = $("stage");
+  renderAsk();
+  if (state === "pick") {
+    $("hi").textContent = greet() + "!";
+    $("q").textContent = "Who's answering today?"; $("from").textContent = "";
+    s.innerHTML = '<div class="pick">' + group.members.map((m, i) =>
+      '<button class="who' + (m.answered ? ' done' : '') + '" data-i="' + i + '"><b></b><span></span></button>').join("") + '</div>';
+    s.querySelectorAll(".who").forEach((b, i) => { const m = group.members[i]; b.querySelector("b").textContent = m.name + (m.answered ? "  \u2713 done" : ""); b.querySelector("span").textContent = m.question; });
+    return;
+  }
+  if (state === "tap") {
+    const opts = style === "scale" ? [1,2,3,4,5,6,7,8,9,10].map(String) : ["Yes", "No"];
+    s.innerHTML = '<div class="taps ' + (style === "scale" ? "sc" : "yn") + '">' + opts.map(o => '<button class="tap' + (pick === o ? ' on' : '') + '" data-v="' + o + '">' + o + '</button>').join("") + '</div>' +
+      (style === "scale" ? '<div class="scale-ends"><span>1 = not at all</span><span>10 = love it</span></div>' : '') +
+      '<div class="stack"><button class="big send" id="send"' + (pick ? '' : ' disabled style="opacity:.5"') + '>Send to archive</button>' +
+      '<button class="link" id="talk">Want to say more? Tap to talk</button></div>';
+    return;
+  }
   if (state === "idle") s.innerHTML =
     '<button class="rec" id="go">Tap to<br>talk</button>' +
     '<p class="hint" style="margin-top:18px">Take your time. There\'s no wrong answer.</p>' +
@@ -81,7 +115,7 @@ function render() {
   if (state === "sending") s.innerHTML = '<p class="hint" style="font-size:24px;font-weight:900">Sending…</p>';
   if (state === "sent") s.innerHTML =
     '<div class="timer">Sent ❤</div><p class="hint">The family will love this. See you tomorrow' + (name ? ", " + name.replace(/[<>&"]/g, "") : "") + '.</p>' +
-    '<div class="stack"><button class="big alt" id="again">Add another answer</button></div>';
+    '<div class="stack">' + (group ? '<button class="big send" id="next">Who\'s next?</button>' : '') + '<button class="big alt" id="again">Add another answer</button></div>';
   if (state === "review") {
     $("pb").src = URL.createObjectURL(blob);
     $("words").value = words;
@@ -159,7 +193,7 @@ function stop() { clearInterval(tick); if (rec && rec.state !== "inactive") rec.
 const toBase64 = b => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = no; r.readAsDataURL(b); });
 
 async function upload() {
-  const text = ($("words") ? $("words").value : "").trim();
+  const text = ($("words") ? $("words").value : (state === "tap" ? pick : "")).trim();
   if (!blob && !text) return err("Please type or record an answer first.");
   const keep = state;
   words = text;
@@ -178,23 +212,70 @@ async function upload() {
 }
 
 $("stage").addEventListener("click", e => {
-  const id = e.target.closest("button")?.id;
+  const btn = e.target.closest("button"); if (!btn) return;
+  if (btn.dataset.i !== undefined) return choose(group.members[+btn.dataset.i]);
+  if (btn.dataset.v !== undefined) { pick = btn.dataset.v; render(); return; }
+  if (btn.id === "next") return loadGroup();
+  const id = btn.id;
   if (id === "go" || id === "talk") { words = ""; start(); }
   if (id === "stop") stop();
   if (id === "send") upload();
   if (id === "type") { words = ""; blob = null; state = "type"; render(); }
-  if (id === "redo" || id === "again") { blob = null; words = ""; state = "idle"; render(); }
+  if (id === "redo" || id === "again") { blob = null; words = ""; pick = ""; state = style ? "tap" : "idle"; render(); }
 });
+
+const greet = () => { const hr = new Date().getHours(); return hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening"; };
+let token0 = token;
+
+function show(d) {
+  name = d.name; style = d.style || ""; partner = d.partner || ""; pick = ""; words = ""; blob = null;
+  $("hi").textContent = greet() + ", " + d.name + "!";
+  $("date").textContent = new Date(d.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+  $("from").textContent = d.from ? "A question from " + d.from + ":" : "";
+  $("q").textContent = d.question;
+  state = d.answered ? "sent" : style ? "tap" : "idle";
+  render();
+}
+
+function choose(m) { token = m.token; show(Object.assign({ date: group.date }, m)); }
+
+function loadGroup() {
+  token = token0;
+  return fetch(`${API}?action=today&token=${encodeURIComponent(token0)}`).then(r => r.json()).then(d => {
+    group = d; name = ""; style = ""; partner = "";
+    $("date").textContent = new Date(d.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+    state = "pick"; render();
+  });
+}
+
+function renderAsk() {
+  const box = $("askbox");
+  if (!partner || state === "rec" || state === "writing" || state === "sending") { box.innerHTML = ""; return; }
+  if (box.dataset.for === partner && box.innerHTML) return;
+  box.dataset.for = partner;
+  box.innerHTML = '<div class="ask"><label for="askq"></label><textarea id="askq" placeholder="Write a question you\'d love to hear her answer."></textarea>' +
+    '<div class="stack"><button class="big alt" id="asksend"></button></div><p class="note" id="askmsg" aria-live="polite"></p></div>';
+  box.querySelector("label").textContent = "Write tomorrow's question for " + partner;
+  $("asksend").textContent = "Save question for " + partner;
+  $("asksend").onclick = async () => {
+    const q = $("askq").value.trim();
+    if (q.length < 5) { $("askmsg").textContent = "Write a question first."; return; }
+    $("asksend").disabled = true; $("askmsg").textContent = "Saving\u2026";
+    try {
+      const r = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token, action: "ask", question: q }) });
+      const d = await r.json();
+      if (d.error) throw new Error(d.error);
+      $("askq").value = "";
+      $("askmsg").textContent = partner + " will get it tomorrow morning" + (d.waiting > 1 ? " (" + d.waiting + " questions waiting for her)." : ".");
+    } catch (e) { $("askmsg").textContent = "Couldn't save it. Please try again."; }
+    $("asksend").disabled = false;
+  };
+}
 
 fetch(`${API}?action=today&token=${encodeURIComponent(token)}`).then(r => r.json()).then(d => {
   if (d.error) { $("q").textContent = "This link isn't working. Please ask for a new one."; return; }
-  name = d.name;
-  const hr = new Date().getHours();
-  $("hi").textContent = (hr < 12 ? "Good morning, " : hr < 17 ? "Good afternoon, " : "Good evening, ") + d.name + "!";
-  $("date").textContent = new Date(d.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
-  $("q").textContent = d.question;
-  if (d.answered) { state = "sent"; }
-  render();
+  if (d.group) { group = d; $("date").textContent = new Date(d.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }); state = "pick"; render(); return; }
+  show(d);
 }).catch(() => { $("q").textContent = "Couldn't load today's question. Check your connection and try again."; });
 }
 </script>
