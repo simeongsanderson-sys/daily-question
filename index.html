@@ -5,10 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Today's question</title>
+<meta property="og:title" content="Your question for today">
+<meta property="og:description" content="Tap, press the orange button and just talk.">
+<meta name="theme-color" content="#fff8ef">
+<meta name="apple-mobile-web-app-title" content="Daily Question">
 <script src="config.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;800;900&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff8ef,#0b2530);--field:light-dark(#0f3d4c,#071a22);--ink:light-dark(#10232b,#f4efe6);--soft:light-dark(#4b5d64,#a9bcc2);--card:light-dark(#fff,#123441);--line:light-dark(#eadfce,#1f4a59);--coral:#ff6b4a;--sun:#ffd166}
+:root{color-scheme:light dark;--bg:light-dark(#fff8ef,#0b2530);--field:light-dark(#0f3d4c,#071a22);--ink:light-dark(#10232b,#f4efe6);--soft:light-dark(#4b5d64,#a9bcc2);--card:light-dark(#fff,#123441);--line:light-dark(#eadfce,#1f4a59);--coral:#ff6b4a;--sun:#ffd166;--sendbg:light-dark(#0f3d4c,#ffd166);--sendink:light-dark(#fff,#10232b)}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:19px/1.5 Nunito,system-ui,sans-serif;text-align:center;padding:28px 20px 40px}
 button{font:inherit;cursor:pointer;border:0;min-height:56px}
@@ -24,7 +28,7 @@ button:focus-visible,textarea:focus-visible{outline:3px solid var(--sun);outline
 .hint{color:var(--soft);margin:6px 0}
 .stack{display:grid;gap:12px;margin-top:20px}
 .big{padding:16px;border-radius:18px;font-size:22px;font-weight:900}
-.send{background:var(--field);color:#fff}
+.send{background:var(--sendbg);color:var(--sendink)}
 .alt{background:transparent;border:2px solid var(--line);color:var(--ink)}
 .link{background:none;color:var(--ink);text-decoration:underline;font-weight:800;font-size:19px;min-height:48px;margin-top:10px}
 audio{width:100%;margin-top:14px}
@@ -185,7 +189,8 @@ $("stage").addEventListener("click", e => {
 fetch(`${API}?action=today&token=${encodeURIComponent(token)}`).then(r => r.json()).then(d => {
   if (d.error) { $("q").textContent = "This link isn't working. Please ask for a new one."; return; }
   name = d.name;
-  $("hi").textContent = "Good morning, " + d.name + "!";
+  const hr = new Date().getHours();
+  $("hi").textContent = (hr < 12 ? "Good morning, " : hr < 17 ? "Good afternoon, " : "Good evening, ") + d.name + "!";
   $("date").textContent = new Date(d.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
   $("q").textContent = d.question;
   if (d.answered) { state = "sent"; }
