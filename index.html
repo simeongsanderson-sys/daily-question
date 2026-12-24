@@ -235,6 +235,7 @@ function show(d) {
   $("q").textContent = d.question;
   state = d.answered ? "sent" : style ? "tap" : "idle";
   render();
+  if (location.hash === "#ask" && $("askq")) { $("askq").scrollIntoView({ block: "center" }); $("askq").focus(); }
 }
 
 function choose(m) { token = m.token; show(Object.assign({ date: group.date }, m)); }
@@ -253,9 +254,10 @@ function renderAsk() {
   if (!partner || state === "rec" || state === "writing" || state === "sending") { box.innerHTML = ""; return; }
   if (box.dataset.for === partner && box.innerHTML) return;
   box.dataset.for = partner;
-  box.innerHTML = '<div class="ask"><label for="askq"></label><textarea id="askq" placeholder="Write a question you\'d love to hear her answer."></textarea>' +
+  box.innerHTML = '<div class="ask"><label for="askq"></label><textarea id="askq" placeholder=""></textarea>' +
     '<div class="stack"><button class="big alt" id="asksend"></button></div><p class="note" id="askmsg" aria-live="polite"></p></div>';
   box.querySelector("label").textContent = "Write tomorrow's question for " + partner;
+  $("askq").placeholder = "Write a question you'd love to hear " + partner + " answer.";
   $("asksend").textContent = "Save question for " + partner;
   $("asksend").onclick = async () => {
     const q = $("askq").value.trim();
