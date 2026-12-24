@@ -86,6 +86,7 @@ function render() {
     s.querySelectorAll(".who").forEach((b, i) => { const m = group.members[i]; b.querySelector("b").textContent = m.name + (m.answered ? "  \u2713 done" : ""); b.querySelector("span").textContent = m.question; });
     return;
   }
+  if (state === "askonly") { s.innerHTML = '<p class="hint">Their answers get saved for you. Ask them anything below.</p>'; return; }
   if (state === "tap") {
     const opts = style === "scale" ? [1,2,3,4,5,6,7,8,9,10].map(String) : ["Yes", "No"];
     s.innerHTML = '<div class="taps ' + (style === "scale" ? "sc" : "yn") + '">' + opts.map(o => '<button class="tap' + (pick === o ? ' on' : '') + '" data-v="' + o + '">' + o + '</button>').join("") + '</div>' +
@@ -231,9 +232,9 @@ function show(d) {
   name = d.name; style = d.style || ""; partner = d.partner || ""; pick = ""; words = ""; blob = null;
   $("hi").textContent = greet() + ", " + d.name + "!";
   $("date").textContent = new Date(d.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
-  $("from").textContent = d.from ? "A question from " + d.from + ":" : "";
+  $("from").textContent = d.lead || (d.from ? "A question from " + d.from + ":" : "");
   $("q").textContent = d.question;
-  state = d.answered ? "sent" : style ? "tap" : "idle";
+  state = d.askOnly ? "askonly" : d.answered ? "sent" : style ? "tap" : "idle";
   render();
   if (location.hash === "#ask" && $("askq")) { $("askq").scrollIntoView({ block: "center" }); $("askq").focus(); }
 }
@@ -268,7 +269,7 @@ function renderAsk() {
       const d = await r.json();
       if (d.error) throw new Error(d.error);
       $("askq").value = "";
-      $("askmsg").textContent = partner + " will get it tomorrow morning" + (d.waiting > 1 ? " (" + d.waiting + " questions waiting for her)." : ".");
+      $("askmsg").textContent = partner.charAt(0).toUpperCase() + partner.slice(1) + " will get it tomorrow morning" + (d.waiting > 1 ? " (" + d.waiting + " questions in line)." : ".");
     } catch (e) { $("askmsg").textContent = "Couldn't save it. Please try again."; }
     $("asksend").disabled = false;
   };
