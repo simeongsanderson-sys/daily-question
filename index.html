@@ -53,6 +53,10 @@ textarea{width:100%;min-height:170px;font:20px/1.45 Nunito,system-ui,sans-serif;
 .fb summary{cursor:pointer;font-weight:900;font-size:18px;color:var(--soft);min-height:44px;display:flex;align-items:center;justify-content:center}
 .fb select,.fb textarea{width:100%;box-sizing:border-box;font:inherit;font-size:18px;border:2px solid var(--line);border-radius:14px;padding:12px;background:var(--card);color:var(--ink);margin-top:10px}
 .fb textarea{min-height:120px}
+.wait{margin-top:28px;padding-top:18px;border-top:2px dashed var(--line);text-align:left}
+.wait h3{margin:0 0 6px;font-size:19px}
+.wq{display:block;width:100%;text-align:left;background:var(--card);border:2px solid var(--line);border-radius:14px;padding:12px 14px;margin-top:10px;color:var(--ink);font-size:18px;font-weight:700}
+.wq small{display:block;color:var(--soft);font-weight:800;font-size:14px;margin-bottom:2px}
 .err{background:#ffe2db;color:#7a1d0b;border-radius:14px;padding:12px;margin-top:16px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
@@ -65,6 +69,7 @@ textarea{width:100%;min-height:170px;font:20px/1.45 Nunito,system-ui,sans-serif;
   <div class="q" id="q">Loading today's question…</div>
   <div id="stage"></div>
   <div id="err"></div>
+  <div id="waiting"></div>
   <div id="askbox"></div>
   <details class="fb" id="fb">
     <summary>Share feedback or ask for a change</summary>
@@ -90,12 +95,14 @@ const MAX_SECS = 8 * 60;
 let name = "", state = "idle", rec = null, chunks = [], blob = null, secs = 0, t0 = 0, tick = null, stream = null;
 let words = "", note = "";
 let group = null, style = "", partner = "", pick = "";
+let backlog = [], askedOn = "", todayQ = null, flash = "";
 const mmss = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
 const err = m => { $("err").innerHTML = m ? '<div class="err"></div>' : ""; if (m) $("err").firstChild.textContent = m; };
 
 function render() {
   const s = $("stage");
   renderAsk();
+  renderWaiting();
   if (state === "pick") {
     $("hi").textContent = greet() + "!";
     $("q").textContent = "Who's answering today?"; $("from").textContent = "";
@@ -223,12 +230,16 @@ async function upload() {
   state = "sending"; render(); err("");
   try {
     const payload = { token, text };
+    if (askedOn) payload.askedOn = askedOn;
     if (blob) { payload.audio = await toBase64(blob); payload.mime = blob.type; payload.secs = Math.round(secs); }
     // text/plain keeps this a "simple" request, which Apps Script accepts from another site.
     const r = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok || d.error) throw new Error(d.error || "Could not send");
-    blob = null; words = ""; state = "sent"; render();
+    blob = null; words = "";
+    if (askedOn) { backlog = backlog.filter(b => b.d !== askedOn); flash = "Saved \u2764 Thank you!"; backToday(); return; }
+    if (todayQ) todayQ.answered = true;
+    state = "sent"; render();
   } catch (e) {
     state = keep; render(); err(e.message + ". Please try Send again.");
   }
@@ -247,8 +258,10 @@ $("stage").addEventListener("click", e => {
   if (id === "unskip") { state = style ? "tap" : "idle"; render(); }
   if (id === "skip") {
     btn.disabled = true; err("");
-    fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token, action: "skip" }) })
-      .then(r => r.json()).then(d => { if (d.error) throw new Error(d.error); state = "skipped"; render(); })
+    fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ token, action: "skip" }, askedOn ? { askedOn } : {})) })
+      .then(r => r.json()).then(d => { if (d.error) throw new Error(d.error);
+        if (askedOn) { backlog = backlog.filter(b => b.d !== askedOn); flash = "Skipped. It's off your list."; backToday(); return; }
+        state = "skipped"; render(); })
       .catch(() => { btn.disabled = false; err("Couldn't skip it. Please try again."); });
   }
   if (id === "redo" || id === "again") { blob = null; words = ""; pick = ""; state = style ? "tap" : "idle"; render(); }
@@ -263,10 +276,43 @@ function show(d) {
   $("date").textContent = new Date(d.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
   $("from").textContent = d.lead || (d.from ? "A question from " + d.from + (d.carried ? " (still waiting for you)" : "") + ":" : d.carried ? "Still waiting for you:" : "");
   $("q").textContent = d.question;
+  backlog = d.backlog || []; askedOn = ""; flash = "";
+  todayQ = { question: d.question, style: d.style || "", from: $("from").textContent, answered: !!d.answered };
   state = d.askOnly ? "askonly" : d.answered ? "sent" : style ? "tap" : "idle";
   render();
   if (location.hash === "#ask" && $("askq")) { $("askq").scrollIntoView({ block: "center" }); $("askq").focus(); }
 }
+
+const fmtDay = d => new Date(d + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+function renderWaiting() {
+  const box = $("waiting");
+  const list = backlog.filter(b => b.d !== askedOn);
+  const show = !group || state !== "pick";
+  if (!show || ["rec", "writing", "sending", "review", "type", "askonly"].includes(state) || (!list.length && !askedOn && !flash)) { box.innerHTML = ""; return; }
+  let html = '<div class="wait">' + (flash ? '<p class="hint" style="font-weight:900">' + flash + '</p>' : '');
+  if (askedOn) html += '<button class="link" id="wtoday">Back to today\'s question</button>';
+  if (list.length) html += '<h3>' + (list.length === 1 ? '1 earlier question is' : list.length + ' earlier questions are') + ' waiting for you</h3><p class="hint">Tap one to answer it. Nothing gets lost.</p>' +
+    list.map(b => '<button class="wq" data-w="' + b.d + '"><small></small><span></span></button>').join("");
+  box.innerHTML = html + '</div>';
+  box.querySelectorAll(".wq").forEach(el => { const b = list.find(x => x.d === el.dataset.w); el.querySelector("small").textContent = fmtDay(b.d) + (b.from ? " \u00b7 from " + b.from : ""); el.querySelector("span").textContent = b.q; });
+}
+function openEarlier(d) {
+  const b = backlog.find(x => x.d === d); if (!b) return;
+  askedOn = d; flash = ""; style = b.style || ""; pick = ""; words = ""; blob = null; err("");
+  $("from").textContent = "From " + fmtDay(d) + (b.from ? ", asked by " + b.from : "") + ":";
+  $("q").textContent = b.q;
+  state = style ? "tap" : "idle"; render(); window.scrollTo({ top: 0, behavior: "smooth" });
+}
+function backToday() {
+  askedOn = ""; pick = ""; words = ""; blob = null;
+  if (todayQ) { $("q").textContent = todayQ.question; $("from").textContent = todayQ.from; style = todayQ.style; }
+  state = todayQ && todayQ.answered ? "sent" : style ? "tap" : "idle"; render();
+}
+$("waiting").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.id === "wtoday") { flash = ""; return backToday(); }
+  if (b.dataset.w) openEarlier(b.dataset.w);
+});
 
 function choose(m) { token = m.token; show(Object.assign({ date: group.date }, m)); }
 
