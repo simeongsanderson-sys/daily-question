@@ -110,13 +110,17 @@ function render() {
     s.innerHTML = '<div class="taps ' + (style === "scale" ? "sc" : "yn") + '">' + opts.map(o => '<button class="tap' + (pick === o ? ' on' : '') + '" data-v="' + o + '">' + o + '</button>').join("") + '</div>' +
       (style === "scale" ? '<div class="scale-ends"><span>1 = not at all</span><span>10 = love it</span></div>' : '') +
       '<div class="stack"><button class="big send" id="send"' + (pick ? '' : ' disabled style="opacity:.5"') + '>Send to archive</button>' +
-      '<button class="link" id="talk">Want to say more? Tap to talk</button></div>';
+      '<button class="link" id="talk">Want to say more? Tap to talk</button><button class="link" id="skip">Skip this question</button></div>';
     return;
   }
   if (state === "idle") s.innerHTML =
     '<button class="rec" id="go">Tap to<br>talk</button>' +
     '<p class="hint" style="margin-top:18px">Take your time. There\'s no wrong answer.</p>' +
-    '<button class="link" id="type">Or type your answer instead</button>';
+    '<button class="link" id="type">Or type your answer instead</button>' +
+    '<button class="link" id="skip">Skip this question</button>';
+  if (state === "skipped") s.innerHTML =
+    '<div class="timer">Skipped</div><p class="hint">No problem. You\'ll get a new question tomorrow morning.</p>' +
+    '<div class="stack">' + (group ? '<button class="big send" id="next">Who\'s next?</button>' : '') + '<button class="link" id="unskip">Actually, I\'ll answer it</button></div>';
   if (state === "rec") s.innerHTML =
     '<button class="rec on" id="stop">Tap when<br>done</button>' +
     '<div class="timer" id="timer">0:00</div><p class="hint">Recording… When you tap done, your words will be written out for you to check.</p>';
@@ -240,6 +244,13 @@ $("stage").addEventListener("click", e => {
   if (id === "stop") stop();
   if (id === "send") upload();
   if (id === "type") { words = ""; blob = null; state = "type"; render(); }
+  if (id === "unskip") { state = style ? "tap" : "idle"; render(); }
+  if (id === "skip") {
+    btn.disabled = true; err("");
+    fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token, action: "skip" }) })
+      .then(r => r.json()).then(d => { if (d.error) throw new Error(d.error); state = "skipped"; render(); })
+      .catch(() => { btn.disabled = false; err("Couldn't skip it. Please try again."); });
+  }
   if (id === "redo" || id === "again") { blob = null; words = ""; pick = ""; state = style ? "tap" : "idle"; render(); }
 });
 
@@ -250,7 +261,7 @@ function show(d) {
   name = d.name; style = d.style || ""; partner = d.partner || ""; pick = ""; words = ""; blob = null;
   $("hi").textContent = greet() + ", " + d.name + "!";
   $("date").textContent = new Date(d.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
-  $("from").textContent = d.lead || (d.from ? "A question from " + d.from + ":" : "");
+  $("from").textContent = d.lead || (d.from ? "A question from " + d.from + (d.carried ? " (still waiting for you)" : "") + ":" : d.carried ? "Still waiting for you:" : "");
   $("q").textContent = d.question;
   state = d.askOnly ? "askonly" : d.answered ? "sent" : style ? "tap" : "idle";
   render();
