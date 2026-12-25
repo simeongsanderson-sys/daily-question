@@ -49,6 +49,10 @@ textarea{width:100%;min-height:170px;font:20px/1.45 Nunito,system-ui,sans-serif;
 .from{color:light-dark(#b13a1c,#ff8a6e);font-weight:900;margin-top:10px}
 .ask{margin-top:34px;padding-top:22px;border-top:2px dashed var(--line)}
 .ask textarea{min-height:110px}
+.fb{margin-top:34px;padding-top:18px;border-top:2px dashed var(--line);text-align:left}
+.fb summary{cursor:pointer;font-weight:900;font-size:18px;color:var(--soft);min-height:44px;display:flex;align-items:center;justify-content:center}
+.fb select,.fb textarea{width:100%;box-sizing:border-box;font:inherit;font-size:18px;border:2px solid var(--line);border-radius:14px;padding:12px;background:var(--card);color:var(--ink);margin-top:10px}
+.fb textarea{min-height:120px}
 .err{background:#ffe2db;color:#7a1d0b;border-radius:14px;padding:12px;margin-top:16px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
@@ -62,6 +66,20 @@ textarea{width:100%;min-height:170px;font:20px/1.45 Nunito,system-ui,sans-serif;
   <div id="stage"></div>
   <div id="err"></div>
   <div id="askbox"></div>
+  <details class="fb" id="fb">
+    <summary>Share feedback or ask for a change</summary>
+    <label for="fbkind" class="note">What is it about?</label>
+    <select id="fbkind">
+      <option>How it's going for me</option>
+      <option>Change or add a question</option>
+      <option>Something isn't working</option>
+      <option>Other</option>
+    </select>
+    <label for="fbtext" class="note">Tell Simeon anything</label>
+    <textarea id="fbtext" placeholder="What you like, what to change, a question you wish you got..."></textarea>
+    <div class="stack"><button class="big alt" id="fbsend">Send to Simeon</button></div>
+    <p class="note" id="fbmsg" aria-live="polite"></p>
+  </details>
 </div>
 <script>
 {
@@ -274,6 +292,19 @@ function renderAsk() {
     $("asksend").disabled = false;
   };
 }
+
+$("fbsend").onclick = async () => {
+  const text = $("fbtext").value.trim();
+  if (text.length < 3) { $("fbmsg").textContent = "Type a few words first."; return; }
+  $("fbsend").disabled = true; $("fbmsg").textContent = "Sending\u2026";
+  try {
+    const r = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token, action: "feedback", kind: $("fbkind").value, text, who: pick || name }) });
+    const d = await r.json();
+    if (d.error) throw new Error(d.error);
+    $("fbtext").value = ""; $("fbmsg").textContent = "Thank you! Simeon will see this.";
+  } catch (e) { $("fbmsg").textContent = "Couldn't send it. Please try again."; }
+  $("fbsend").disabled = false;
+};
 
 fetch(`${API}?action=today&token=${encodeURIComponent(token)}`).then(r => r.json()).then(d => {
   if (d.error) { $("q").textContent = "This link isn't working. Please ask for a new one."; return; }
