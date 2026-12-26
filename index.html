@@ -61,6 +61,17 @@ textarea{width:100%;min-height:170px;font:20px/1.45 Nunito,system-ui,sans-serif;
 .askphoto img{display:block;max-width:100%;max-height:220px;border-radius:12px;margin-top:10px}
 .err{background:#ffe2db;color:#7a1d0b;border-radius:14px;padding:12px;margin-top:16px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
+.board{margin-top:34px;padding-top:18px;border-top:2px dashed var(--line);text-align:left}
+.board h2{margin:0 0 2px;font-size:22px}
+.board ol{list-style:none;padding:0;margin:12px 0 0}
+.board li{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:14px;background:var(--card);border:1px solid var(--line);margin-bottom:8px;font-size:17px}
+.board li.me{border:2px solid var(--coral)}
+.board .rk{width:22px;color:var(--soft);font-weight:700}
+.board .nm{flex:1;font-weight:700}
+.board .nm small{display:block;font-weight:400;color:var(--soft);font-size:13px}
+.board .st{font-weight:800;min-width:44px;text-align:right}
+.board .tt{color:var(--soft);font-size:14px;min-width:66px;text-align:right}
+.board .ok{color:#2a9d5c;font-size:13px;font-weight:700}
 </style>
 </head>
 <body>
@@ -74,6 +85,7 @@ textarea{width:100%;min-height:170px;font:20px/1.45 Nunito,system-ui,sans-serif;
   <div id="err"></div>
   <div id="waiting"></div>
   <div id="askbox"></div>
+  <section class="board" id="board" hidden></section>
   <details class="fb" id="fb">
     <summary>Share feedback or ask for a change</summary>
     <label for="fbkind" class="note">What is it about?</label>
@@ -240,9 +252,9 @@ async function upload() {
     const d = await r.json().catch(() => ({}));
     if (!r.ok || d.error) throw new Error(d.error || "Could not send");
     blob = null; words = "";
-    if (askedOn) { backlog = backlog.filter(b => b.d !== askedOn); flash = "Saved \u2764 Thank you!"; backToday(); return; }
+    if (askedOn) { backlog = backlog.filter(b => b.d !== askedOn); flash = "Saved \u2764 Thank you!"; backToday(); loadBoard(); return; }
     if (todayQ) todayQ.answered = true;
-    state = "sent"; render();
+    state = "sent"; render(); loadBoard();
   } catch (e) {
     state = keep; render(); err(e.message + ". Please try Send again.");
   }
@@ -416,6 +428,27 @@ fetch(`${API}?action=today&token=${encodeURIComponent(token)}`).then(r => r.json
   if (d.group) { group = d; $("date").textContent = new Date(d.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }); state = "pick"; render(); return; }
   show(d);
 }).catch(() => { $("q").textContent = "Couldn't load today's question. Check your connection and try again."; });
+function loadBoard() {
+  fetch(`${API}?action=board&token=${encodeURIComponent(token0)}`).then(r => r.json()).then(d => {
+    if (!d.people || !d.people.length) return;
+    const el = $("board"); el.textContent = "";
+    const h = document.createElement("h2"); h.textContent = "Family board"; el.append(h);
+    const n = document.createElement("p"); n.className = "note"; n.textContent = "Answer each day to keep your \u{1F525} streak going."; el.append(n);
+    const ol = document.createElement("ol");
+    d.people.forEach((p, i) => {
+      const li = document.createElement("li"); if (p.me) li.className = "me";
+      const cell = (cls, text) => { const s = document.createElement("span"); s.className = cls; s.textContent = text; li.append(s); return s; };
+      cell("rk", i + 1);
+      const nm = cell("nm", p.me ? p.name + " (you)" : p.name); const sm = document.createElement("small"); sm.textContent = p.family; nm.append(sm);
+      if (p.today) cell("ok", "\u2713 today");
+      cell("st", p.streak ? "\u{1F525}" + p.streak : "");
+      cell("tt", p.total + (p.total === 1 ? " story" : " stories"));
+      ol.append(li);
+    });
+    el.append(ol); el.hidden = false;
+  }).catch(() => {});
+}
+loadBoard();
 }
 </script>
 </body>
