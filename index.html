@@ -57,6 +57,8 @@ textarea{width:100%;min-height:170px;font:20px/1.45 Nunito,system-ui,sans-serif;
 .wait h3{margin:0 0 6px;font-size:19px}
 .wq{display:block;width:100%;text-align:left;background:var(--card);border:2px solid var(--line);border-radius:14px;padding:12px 14px;margin-top:10px;color:var(--ink);font-size:18px;font-weight:700}
 .wq small{display:block;color:var(--soft);font-weight:800;font-size:14px;margin-bottom:2px}
+.qphoto{display:block;max-width:100%;max-height:340px;margin:6px auto 14px;border-radius:16px;box-shadow:0 2px 10px rgba(0,0,0,.12)}
+.askphoto img{display:block;max-width:100%;max-height:220px;border-radius:12px;margin-top:10px}
 .err{background:#ffe2db;color:#7a1d0b;border-radius:14px;padding:12px;margin-top:16px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
@@ -66,6 +68,7 @@ textarea{width:100%;min-height:170px;font:20px/1.45 Nunito,system-ui,sans-serif;
   <p class="hi" id="hi">Hello!</p>
   <div class="date" id="date"></div>
   <div class="from" id="from"></div>
+  <img class="qphoto" id="qphoto" alt="Photo for today's question" hidden>
   <div class="q" id="q">Loading today's question…</div>
   <div id="stage"></div>
   <div id="err"></div>
@@ -274,16 +277,46 @@ function show(d) {
   name = d.name; style = d.style || ""; partner = d.partner || ""; pick = ""; words = ""; blob = null;
   $("hi").textContent = greet() + ", " + d.name + "!";
   $("date").textContent = new Date(d.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
-  $("from").textContent = d.lead || (d.from ? "A question from " + d.from + (d.carried ? " (still waiting for you)" : "") + ":" : d.carried ? "Still waiting for you:" : "");
+  $("from").textContent = d.lead || (d.follow ? "A follow-up to your last story:" : d.from ? (d.photo ? "A photo and question from " : "A question from ") + d.from + ":" : "");
   $("q").textContent = d.question;
+  loadPhoto(d.photo);
   backlog = d.backlog || []; askedOn = ""; flash = "";
-  todayQ = { question: d.question, style: d.style || "", from: $("from").textContent, answered: !!d.answered };
+  todayQ = { question: d.question, style: d.style || "", from: $("from").textContent, answered: !!d.answered, photo: d.photo || "" };
   state = d.askOnly ? "askonly" : d.answered ? "sent" : style ? "tap" : "idle";
   render();
   if (location.hash === "#ask" && $("askq")) { $("askq").scrollIntoView({ block: "center" }); $("askq").focus(); }
 }
 
 const fmtDay = d => new Date(d + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+const photoCache = {};
+async function loadPhoto(id) {
+  const img = $("qphoto");
+  img.hidden = true; img.removeAttribute("src"); img.dataset.id = id || "";
+  if (!id) return;
+  try {
+    if (!photoCache[id]) {
+      const d = await (await fetch(API + "?action=photo&token=" + encodeURIComponent(token) + "&id=" + encodeURIComponent(id))).json();
+      if (d.error) return;
+      photoCache[id] = "data:" + (d.mime || "image/jpeg") + ";base64," + d.data;
+    }
+    if (img.dataset.id === id) { img.src = photoCache[id]; img.hidden = false; }
+  } catch (e) {}
+}
+// Shrink a chosen photo to a JPEG (longest side 1280px) before sending
+function shrinkPhoto(file) {
+  return new Promise((ok, bad) => {
+    const url = URL.createObjectURL(file), im = new Image();
+    im.onload = () => {
+      const k = Math.min(1, 1280 / Math.max(im.width, im.height));
+      const c = document.createElement("canvas"); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+      c.getContext("2d").drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      ok(c.toDataURL("image/jpeg", 0.82).split(",")[1]);
+    };
+    im.onerror = () => { URL.revokeObjectURL(url); bad(new Error("not an image")); };
+    im.src = url;
+  });
+}
+
 function renderWaiting() {
   const box = $("waiting");
   const list = backlog.filter(b => b.d !== askedOn);
@@ -300,12 +333,12 @@ function openEarlier(d) {
   const b = backlog.find(x => x.d === d); if (!b) return;
   askedOn = d; flash = ""; style = b.style || ""; pick = ""; words = ""; blob = null; err("");
   $("from").textContent = "From " + fmtDay(d) + (b.from ? ", asked by " + b.from : "") + ":";
-  $("q").textContent = b.q;
+  $("q").textContent = b.q; loadPhoto(b.photo);
   state = style ? "tap" : "idle"; render(); window.scrollTo({ top: 0, behavior: "smooth" });
 }
 function backToday() {
   askedOn = ""; pick = ""; words = ""; blob = null;
-  if (todayQ) { $("q").textContent = todayQ.question; $("from").textContent = todayQ.from; style = todayQ.style; }
+  if (todayQ) { $("q").textContent = todayQ.question; $("from").textContent = todayQ.from; style = todayQ.style; loadPhoto(todayQ.photo); }
   state = todayQ && todayQ.answered ? "sent" : style ? "tap" : "idle"; render();
 }
 $("waiting").addEventListener("click", e => {
@@ -331,7 +364,22 @@ function renderAsk() {
   if (box.dataset.for === partner && box.innerHTML) return;
   box.dataset.for = partner;
   box.innerHTML = '<div class="ask"><label for="askq"></label><textarea id="askq" placeholder=""></textarea>' +
+    '<label class="link" for="askfile" style="display:inline-block;cursor:pointer">\ud83d\udcf7 Add a photo (optional)</label><span class="note" style="display:block">Photo questions go out one a week.</span><input type="file" id="askfile" accept="image/*" hidden>' +
+    '<div class="askphoto" id="askprev"></div>' +
     '<div class="stack"><button class="big alt" id="asksend"></button></div><p class="note" id="askmsg" aria-live="polite"></p></div>';
+  let askPhoto = "";
+  $("askfile").onchange = async () => {
+    const file = $("askfile").files[0]; if (!file) return;
+    $("askmsg").textContent = "Adding photo\u2026";
+    try {
+      askPhoto = await shrinkPhoto(file);
+      $("askprev").innerHTML = '<img alt="Your photo"><button class="link" id="askrm">Remove photo</button>';
+      $("askprev").querySelector("img").src = "data:image/jpeg;base64," + askPhoto;
+      $("askrm").onclick = () => { askPhoto = ""; $("askprev").innerHTML = ""; $("askfile").value = ""; };
+      $("askmsg").textContent = "";
+      if (!$("askq").value.trim()) $("askq").value = "What's the story behind this photo?";
+    } catch (e) { askPhoto = ""; $("askmsg").textContent = "That file isn't a photo we can use."; }
+  };
   box.querySelector("label").textContent = "Write tomorrow's question for " + partner;
   $("askq").placeholder = "Write a question you'd love to hear " + partner + " answer.";
   $("asksend").textContent = "Save question for " + partner;
@@ -340,10 +388,10 @@ function renderAsk() {
     if (q.length < 5) { $("askmsg").textContent = "Write a question first."; return; }
     $("asksend").disabled = true; $("askmsg").textContent = "Saving\u2026";
     try {
-      const r = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token, action: "ask", question: q }) });
+      const r = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ token, action: "ask", question: q }, askPhoto ? { photo: askPhoto } : {})) });
       const d = await r.json();
       if (d.error) throw new Error(d.error);
-      $("askq").value = "";
+      $("askq").value = ""; askPhoto = ""; $("askprev").innerHTML = ""; $("askfile").value = "";
       $("askmsg").textContent = partner.charAt(0).toUpperCase() + partner.slice(1) + " will get it tomorrow morning" + (d.waiting > 1 ? " (" + d.waiting + " questions in line)." : ".");
     } catch (e) { $("askmsg").textContent = "Couldn't save it. Please try again."; }
     $("asksend").disabled = false;
