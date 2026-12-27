@@ -466,7 +466,7 @@ function loadBoard() {
   fetch(`${API}?action=board&token=${encodeURIComponent(token0)}`).then(r => r.json()).then(d => {
     if (!d.people || !d.people.length) return;
     const el = $("board"); el.textContent = "";
-    const h = document.createElement("h2"); h.textContent = (d.side ? d.side + " " : "") + "family board"; el.append(h);
+    const h = document.createElement("h2"); h.textContent = d.side === "Friends" ? "Your streak" : (d.side ? d.side + " " : "") + "family board"; el.append(h);
     const n = document.createElement("p"); n.className = "note"; n.textContent = "Answer each day to keep your \u{1F525} streak going."; el.append(n);
     const ol = document.createElement("ol");
     d.people.forEach((p, i) => {
