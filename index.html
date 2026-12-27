@@ -72,6 +72,14 @@ textarea{width:100%;min-height:170px;font:20px/1.45 Nunito,system-ui,sans-serif;
 .board .st{font-weight:800;min-width:44px;text-align:right}
 .board .tt{color:var(--soft);font-size:14px;min-width:66px;text-align:right}
 .board .ok{color:#2a9d5c;font-size:13px;font-weight:700}
+.pbar{margin-top:18px;text-align:left}
+.addp{display:inline-flex;align-items:center;gap:8px;font:inherit;font-size:18px;font-weight:800;padding:12px 18px;border-radius:999px;border:2px dashed var(--coral);background:transparent;color:var(--ink);cursor:pointer}
+.thumbs{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
+.th{position:relative;width:84px;height:84px}
+.th img{width:84px;height:84px;object-fit:cover;border-radius:12px;border:1px solid var(--line)}
+.th button{position:absolute;top:-8px;right:-8px;width:28px;height:28px;border-radius:50%;border:0;background:var(--ink);color:var(--bg);font-size:18px;line-height:28px;cursor:pointer}
+.pask{margin-top:14px;padding:16px;border-radius:16px;background:var(--card);border:1px solid var(--line);text-align:left}
+.pask p{margin:0 0 12px;font-size:17px}
 </style>
 </head>
 <body>
@@ -82,6 +90,7 @@ textarea{width:100%;min-height:170px;font:20px/1.45 Nunito,system-ui,sans-serif;
   <img class="qphoto" id="qphoto" alt="Photo for today's question" hidden>
   <div class="q" id="q">Loading today's question…</div>
   <div id="stage"></div>
+  <input type="file" id="pfile" accept="image/*" multiple hidden>
   <div id="err"></div>
   <div id="waiting"></div>
   <div id="askbox"></div>
@@ -109,10 +118,21 @@ const API = window.DQ_API;
 const MAX_SECS = 8 * 60;
 let name = "", state = "idle", rec = null, chunks = [], blob = null, secs = 0, t0 = 0, tick = null, stream = null;
 let words = "", note = "";
+let photos = [], pask = false;   // photos picked for this answer (small JPEGs, base64)
 let group = null, style = "", partner = "", pick = "";
 let backlog = [], askedOn = "", todayQ = null, flash = "";
 const mmss = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
 const err = m => { $("err").innerHTML = m ? '<div class="err"></div>' : ""; if (m) $("err").firstChild.textContent = m; };
+
+function photoBar() {
+  const thumbs = photos.map((p, i) => '<span class="th"><img alt="Photo ' + (i + 1) + '" src="data:image/jpeg;base64,' + p + '"><button data-rm="' + i + '" aria-label="Remove photo">\u00d7</button></span>').join("");
+  const ask = pask ? '<div class="pask"><p>Add photos from your phone? The ones you pick get saved with this answer in your family\'s private archive. Only your family can see them.</p>' +
+    '<div class="stack"><button class="big send" id="pallow">Allow</button><button class="big alt" id="pnot">Not now</button></div></div>' : '';
+  const send = state === "idle" && photos.length ? '<div class="stack"><button class="big send" id="send">Send ' + (photos.length === 1 ? 'photo' : 'photos') + ' to archive</button></div>' : '';
+  return '<div class="pbar"><button class="addp" id="addp">\uff0b Add photos</button>' + ask + (thumbs ? '<div class="thumbs">' + thumbs + '</div>' : '') + send + '</div>';
+}
+function keepWords() { if ($("words")) words = $("words").value; }
+function pickPhotos() { pask = false; render(); $("pfile").value = ""; $("pfile").click(); }
 
 function render() {
   const s = $("stage");
@@ -132,7 +152,7 @@ function render() {
     s.innerHTML = '<div class="taps ' + (style === "scale" ? "sc" : "yn") + '">' + opts.map(o => '<button class="tap' + (pick === o ? ' on' : '') + '" data-v="' + o + '">' + o + '</button>').join("") + '</div>' +
       (style === "scale" ? '<div class="scale-ends"><span>1 = not at all</span><span>10 = love it</span></div>' : '') +
       '<div class="stack"><button class="big send" id="send"' + (pick ? '' : ' disabled style="opacity:.5"') + '>Send to archive</button>' +
-      '<button class="link" id="talk">Want to say more? Tap to talk</button><button class="link" id="skip">Skip this question</button></div>';
+      '<button class="link" id="talk">Want to say more? Tap to talk</button><button class="link" id="skip">Skip this question</button></div>' + photoBar();
     return;
   }
   if (state === "idle") s.innerHTML =
@@ -161,6 +181,7 @@ function render() {
   if (state === "sent") s.innerHTML =
     '<div class="timer">Sent ❤</div><p class="hint">The family will love this. See you tomorrow' + (name ? ", " + name.replace(/[<>&"]/g, "") : "") + '.</p>' +
     '<div class="stack">' + (group ? '<button class="big send" id="next">Who\'s next?</button>' : '') + '<button class="big alt" id="again">Add another answer</button></div>';
+  if (["idle", "review", "type"].includes(state)) s.insertAdjacentHTML("beforeend", photoBar());
   if (state === "review") {
     $("pb").src = URL.createObjectURL(blob);
     $("words").value = words;
@@ -239,7 +260,7 @@ const toBase64 = b => new Promise((ok, no) => { const r = new FileReader(); r.on
 
 async function upload() {
   const text = ($("words") ? $("words").value : (state === "tap" ? pick : "")).trim();
-  if (!blob && !text) return err("Please type or record an answer first.");
+  if (!blob && !text && !photos.length) return err("Please type or record an answer first.");
   const keep = state;
   words = text;
   state = "sending"; render(); err("");
@@ -247,11 +268,12 @@ async function upload() {
     const payload = { token, text };
     if (askedOn) payload.askedOn = askedOn;
     if (blob) { payload.audio = await toBase64(blob); payload.mime = blob.type; payload.secs = Math.round(secs); }
+    if (photos.length) payload.photos = photos;
     // text/plain keeps this a "simple" request, which Apps Script accepts from another site.
     const r = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok || d.error) throw new Error(d.error || "Could not send");
-    blob = null; words = "";
+    blob = null; words = ""; photos = [];
     if (askedOn) { backlog = backlog.filter(b => b.d !== askedOn); flash = "Saved \u2764 Thank you!"; backToday(); loadBoard(); return; }
     if (todayQ) todayQ.answered = true;
     state = "sent"; render(); loadBoard();
@@ -262,6 +284,10 @@ async function upload() {
 
 $("stage").addEventListener("click", e => {
   const btn = e.target.closest("button"); if (!btn) return;
+  if (btn.dataset.rm !== undefined) { keepWords(); photos.splice(+btn.dataset.rm, 1); render(); return; }
+  if (btn.id === "addp") { keepWords(); let ok = false; try { ok = localStorage.getItem("dq_photo_ok") === "1"; } catch (x) {} if (ok) return pickPhotos(); pask = true; render(); return; }
+  if (btn.id === "pallow") { try { localStorage.setItem("dq_photo_ok", "1"); } catch (x) {} return pickPhotos(); }
+  if (btn.id === "pnot") { keepWords(); pask = false; render(); return; }
   if (btn.dataset.i !== undefined) return choose(group.members[+btn.dataset.i]);
   if (btn.dataset.v !== undefined) { pick = btn.dataset.v; render(); return; }
   if (btn.id === "next") return loadGroup();
@@ -279,7 +305,15 @@ $("stage").addEventListener("click", e => {
         state = "skipped"; render(); })
       .catch(() => { btn.disabled = false; err("Couldn't skip it. Please try again."); });
   }
-  if (id === "redo" || id === "again") { blob = null; words = ""; pick = ""; state = style ? "tap" : "idle"; render(); }
+  if (id === "redo" || id === "again") { blob = null; words = ""; pick = ""; if (id === "again") photos = []; state = style ? "tap" : "idle"; render(); }
+});
+
+$("pfile").addEventListener("change", async e => {
+  const files = [...e.target.files].slice(0, 6 - photos.length);
+  if (e.target.files.length > files.length) err("Up to 6 photos per answer.");
+  keepWords();
+  for (const f of files) { try { photos.push(await shrinkPhoto(f)); } catch (x) { err("One of those couldn't be added. Try a different photo."); } }
+  render();
 });
 
 const greet = () => { const hr = new Date().getHours(); return hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening"; };
@@ -432,7 +466,7 @@ function loadBoard() {
   fetch(`${API}?action=board&token=${encodeURIComponent(token0)}`).then(r => r.json()).then(d => {
     if (!d.people || !d.people.length) return;
     const el = $("board"); el.textContent = "";
-    const h = document.createElement("h2"); h.textContent = "Family board"; el.append(h);
+    const h = document.createElement("h2"); h.textContent = (d.side ? d.side + " " : "") + "family board"; el.append(h);
     const n = document.createElement("p"); n.className = "note"; n.textContent = "Answer each day to keep your \u{1F525} streak going."; el.append(n);
     const ol = document.createElement("ol");
     d.people.forEach((p, i) => {
