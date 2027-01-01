@@ -80,6 +80,11 @@ textarea{width:100%;min-height:170px;font:20px/1.45 Nunito,system-ui,sans-serif;
 .th button{position:absolute;top:-8px;right:-8px;width:28px;height:28px;border-radius:50%;border:0;background:var(--ink);color:var(--bg);font-size:18px;line-height:28px;cursor:pointer}
 .pask{margin-top:14px;padding:16px;border-radius:16px;background:var(--card);border:1px solid var(--line);text-align:left}
 .pask p{margin:0 0 12px;font-size:17px}
+.easy{position:fixed;inset:0;display:flex;flex-direction:column;background:var(--field);z-index:50}
+.easy button{flex:1;width:100%;border:0;border-radius:0;color:#fff;font-size:clamp(26px,7vw,40px);font-weight:900;line-height:1.25;padding:24px;background:var(--field)}
+.easy button.go{background:var(--coral)}
+.easy button.rec2{background:#c22f16}
+.easy button.half{border-top:4px solid #ffffff55}
 </style>
 </head>
 <body>
@@ -120,6 +125,7 @@ let name = "", state = "idle", rec = null, chunks = [], blob = null, secs = 0, t
 let words = "", note = "";
 let photos = [], pask = false;   // photos picked for this answer (small JPEGs, base64)
 let group = null, style = "", partner = "", pick = "";
+let easy = new URLSearchParams(location.search).get("e") === "1";   // easy mode: the whole screen is one button, with spoken cues (for someone who can't see the screen)
 let backlog = [], askedOn = "", todayQ = null, flash = "";
 const mmss = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
 const err = m => { $("err").innerHTML = m ? '<div class="err"></div>' : ""; if (m) $("err").firstChild.textContent = m; };
@@ -135,6 +141,7 @@ function keepWords() { if ($("words")) words = $("words").value; }
 function pickPhotos() { pask = false; render(); $("pfile").value = ""; $("pfile").click(); }
 
 function render() {
+  if (easy) return easyRender();
   const s = $("stage");
   renderAsk();
   renderWaiting();
@@ -168,11 +175,11 @@ function render() {
     '<div class="timer" id="timer">0:00</div><p class="hint">Recording… When you tap done, your words will be written out for you to check.</p>';
   if (state === "writing") s.innerHTML = '<p class="hint" style="font-size:24px;font-weight:900;margin-top:10px">Writing out your words…</p><p class="hint">This takes a few seconds.</p>';
   if (state === "review") s.innerHTML =
-    '<div class="timer">' + mmss(secs) + '</div><audio controls id="pb"></audio>' +
+    '<div class="timer">' + mmss(secs) + '</div><p class="hint">Listen back if you like. Send it, or tap Re-record to try again.</p><audio controls id="pb"></audio>' +
     '<label for="words">Your words. Tap to fix anything.</label>' +
     '<textarea id="words" placeholder="Your words will show here. You can also type, or tap the microphone on your keyboard to dictate."></textarea>' +
     '<p class="note" id="wnote"></p>' +
-    '<div class="stack"><button class="big send" id="send">Send to archive</button><button class="big alt" id="redo">Start over</button></div>';
+    '<div class="stack"><button class="big send" id="send">Send to archive</button><button class="big alt" id="redo">Re-record</button></div>';
   if (state === "type") s.innerHTML =
     '<label for="words">Your answer</label>' +
     '<textarea id="words" placeholder="Type here, or tap the microphone on your keyboard to dictate."></textarea>' +
@@ -243,6 +250,7 @@ async function start() {
   rec.onstop = async () => {
     stream.getTracks().forEach(t => t.stop());
     blob = new Blob(chunks, { type: (rec.mimeType || "audio/mp4").split(";")[0] });
+    if (easy) { state = "review"; render(); say("Got it. To send it, tap the top half of the screen. To record again, tap the bottom half."); return; }
     writeOut();
   };
   rec.start(1000);
@@ -320,7 +328,8 @@ const greet = () => { const hr = new Date().getHours(); return hr < 12 ? "Good m
 let token0 = token;
 
 function show(d) {
-  name = d.name; style = d.style || ""; partner = d.partner || ""; pick = ""; words = ""; blob = null;
+  if (d.easy) easy = true;
+  name = d.name; style = easy ? "" : (d.style || ""); partner = d.partner || ""; pick = ""; words = ""; blob = null;
   $("hi").textContent = greet() + ", " + d.name + "!";
   $("date").textContent = new Date(d.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
   $("from").textContent = d.lead || (d.follow ? "A follow-up to your last story:" : d.from ? (d.photo ? "A photo and question from " : "A question from ") + d.from + ":" : "");
@@ -462,6 +471,69 @@ fetch(`${API}?action=today&token=${encodeURIComponent(token)}`).then(r => r.json
   if (d.group) { group = d; $("date").textContent = new Date(d.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }); state = "pick"; render(); return; }
   show(d);
 }).catch(() => { $("q").textContent = "Couldn't load today's question. Check your connection and try again."; });
+// ---- Easy mode -------------------------------------------------------------------------------
+function say(text) {
+  try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.rate = 0.95; speechSynthesis.speak(u); } catch (e) {}
+  const live = $("easylive"); if (live) live.textContent = text;
+}
+function beep(hz) {
+  try { const AC = window.AudioContext || window.webkitAudioContext; const ac = new AC(); const o = ac.createOscillator(), g = ac.createGain();
+    o.frequency.value = hz; g.gain.value = 0.2; o.connect(g); g.connect(ac.destination); o.start(); o.stop(ac.currentTime + 0.18); setTimeout(() => ac.close && ac.close(), 400); } catch (e) {}
+}
+const easyQ = () => $("q").textContent;
+function easyRender() {
+  let box = $("easy");
+  if (!box) { box = document.createElement("div"); box.id = "easy"; box.className = "easy"; document.body.append(box);
+    const live = document.createElement("p"); live.id = "easylive"; live.setAttribute("aria-live", "assertive"); live.style.cssText = "position:absolute;left:-9999px"; document.body.append(live);
+    box.addEventListener("click", easyTap); }
+  const next = backlog.filter(b => b.d !== askedOn);
+  const one = (id, label, cls) => '<button id="' + id + '" class="' + (cls || "") + '"></button>';
+  if (state === "rec") box.innerHTML = one("e_stop", "", "rec2");
+  else if (state === "review") box.innerHTML = one("e_send", "", "go") + one("e_redo", "", "half");
+  else if (state === "sending" || state === "writing") box.innerHTML = one("e_wait", "");
+  else if (state === "sent") box.innerHTML = one(next.length ? "e_next" : "e_done", "");
+  else box.innerHTML = one("e_go", "", "go");
+  const txt = {
+    e_go: "Question: " + easyQ() + " Tap anywhere to start recording your answer.",
+    e_stop: "Recording. Tap anywhere when you're done.",
+    e_send: "Tap here, the top half, to send your answer.",
+    e_redo: "Tap here, the bottom half, to record again.",
+    e_wait: "Sending. One moment.",
+    e_next: "Sent. Thank you! You have " + next.length + " more question" + (next.length === 1 ? "" : "s") + " waiting. Tap anywhere to hear the next one.",
+    e_done: "Sent. Thank you! That's everything for today."
+  };
+  box.querySelectorAll("button").forEach(b => { b.textContent = txt[b.id]; });
+  const card = document.querySelector(".card"); if (card) card.setAttribute("aria-hidden", "true");
+  const first = box.querySelector("button"); if (first) first.focus();
+}
+function easyTap(e) {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.id === "e_go") { try { speechSynthesis.cancel(); } catch (x) {} beep(880); words = "";
+    start().then(() => { if (state !== "rec") say("I couldn't turn on the microphone. Please ask Simeon for help with the microphone setting."); }); }
+  if (b.id === "e_stop") { beep(440); stop(); }
+  if (b.id === "e_redo") { blob = null; state = "idle"; render(); say("Okay, let's try again. " + easyQ() + " Tap anywhere to start recording."); }
+  if (b.id === "e_send") { easySend(); }
+  if (b.id === "e_next") { const n = backlog.filter(x => x.d !== askedOn)[0]; if (n) { openEarlier(n.d); say("Question: " + easyQ() + " Tap anywhere to start recording your answer."); } }
+  if (b.id === "e_done") say("That's everything for today. You'll get a new question tomorrow.");
+}
+async function easySend() {
+  state = "sending"; render(); say("Sending.");
+  try {   // write out the words too, if it's quick
+    const wav = await toBase64(await toWav(await blob.arrayBuffer()));
+    const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 30000);
+    const r = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token, action: "transcribe", mime: "transcribe/wav", wav }), signal: ctrl.signal });
+    clearTimeout(timer); words = ((await r.json().catch(() => ({}))).text || "").trim();
+  } catch (e) { words = ""; }
+  state = "review";
+  const hold = document.createElement("textarea"); hold.id = "words"; hold.value = words; hold.hidden = true; document.body.append(hold);
+  await upload();
+  hold.remove();
+  if (state === "review") { say("That didn't send. Tap the top half to try again."); return; }
+  render();
+  if (state !== "sent") { say("Sent. Thank you! Next is today's question: " + easyQ() + " Tap anywhere to start recording."); return; }
+  const left = backlog.filter(b => b.d !== askedOn).length;
+  say("Sent. Thank you! " + (left ? "You have " + left + " more waiting. Tap anywhere to hear the next one." : "That's everything for today."));
+}
 function loadBoard() {
   fetch(`${API}?action=board&token=${encodeURIComponent(token0)}`).then(r => r.json()).then(d => {
     if (!d.people || !d.people.length) return;
